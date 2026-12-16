@@ -1,7 +1,9 @@
 """`umi-api`: run, migrate and seed the backend."""
 
 import asyncio
+import contextlib
 import json
+import logging
 from pathlib import Path
 from typing import Annotated
 
@@ -13,6 +15,7 @@ from umi_api.db import migrate as migrations
 from umi_api.db.session import Database
 from umi_api.domain.aggregation import MIN_RIDERS
 from umi_api.main import create_app
+from umi_api.mqtt import IngestBridge, run_bridge
 from umi_api.seed import SeedReport, load_mock_data, seed_demo
 from umi_api.services.aggregation import AggregationReport, AggregationService
 from umi_api.settings import get_settings
@@ -28,6 +31,19 @@ def serve(
 ) -> None:
     """Serve the /v1 API."""
     uvicorn.run("umi_api.main:create_app", factory=True, host=host, port=port, reload=reload)
+
+
+@app.command()
+def mqtt(
+    url: Annotated[
+        str, typer.Option("--url", envvar="UMI_MQTT_URL", help="Broker, e.g. mqtt://127.0.0.1:1883.")
+    ] = "mqtt://127.0.0.1:1883",
+) -> None:
+    """Serve session uploads published on MQTT, without the REST API (an ingest worker)."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    state = create_app().state
+    with contextlib.suppress(KeyboardInterrupt):
+        asyncio.run(run_bridge(IngestBridge.for_app(state), url, identifier="umi-ingest-worker"))
 
 
 @app.command()

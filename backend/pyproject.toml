@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "UMI backend: ingest, processing pipeline and the /v1 REST API."
 requires-python = ">=3.12"
 dependencies = [
+    "aiomqtt>=2.3",
     "aiosqlite>=0.20",
     "alembic>=1.14",
     "cryptography>=43",

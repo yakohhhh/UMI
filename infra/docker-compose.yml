@@ -1,5 +1,5 @@
-# The backend on simulated hardware: Postgres, the API, the demo seed and a
-# fleet of simulated Clips uploading rides. Usage: infra/README.md.
+# The backend on simulated hardware: Postgres, the MQTT broker, the API, the demo
+# seed and a fleet of simulated Clips uploading rides over MQTT. Usage: infra/README.md.
 #
 #   docker compose -f infra/docker-compose.yml up -d --wait    # postgres + api
 #   docker compose -f infra/docker-compose.yml run --rm seed   # demo data
@@ -36,15 +36,33 @@ services:
       timeout: 5s
       retries: 30
 
+  # Sessions from phones and fleet Clips (protocol/README.md §3.2): MQTT on 1883,
+  # MQTT over WebSockets on 9001 for the web app's /live monitor.
+  mqtt:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "127.0.0.1:${UMI_MQTT_PORT:-1883}:1883"
+      - "127.0.0.1:${UMI_MQTT_WS_PORT:-9001}:9001"
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-t", "$$SYS/broker/version", "-C", "1", "-W", "3"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+
   api:
     <<: *api-build
     environment:
       <<: *api-env
       UMI_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      UMI_MQTT_URL: mqtt://mqtt:1883
     ports:
       - "127.0.0.1:${UMI_API_PORT:-8000}:8000"
     depends_on:
       postgres:
+        condition: service_healthy
+      mqtt:
         condition: service_healthy
     # The image migrates before it serves, so healthy also means migrated.
     healthcheck:
@@ -66,8 +84,8 @@ services:
       api:
         condition: service_healthy
 
-  # One-shot: pairs simulated Clips and uploads their trimmed rides. Ingest
-  # needs the seeded street network, hence the seed first.
+  # One-shot: pairs simulated Clips (HTTPS) and publishes their trimmed rides
+  # over MQTT. Ingest needs the seeded street network, hence the seed first.
   sim:
     build:
       context: ..
@@ -77,6 +95,7 @@ services:
     command: ["fleet", "--riders", "${UMI_SIM_RIDERS:-5}", "--days", "${UMI_SIM_DAYS:-3}", "--seed", "7"]
     environment:
       UMI_API_URL: http://api:8000
+      UMI_SIM_MQTT_URL: mqtt://mqtt:1883
     volumes:
       - sim-keys:/var/lib/umi-sim
     depends_on:

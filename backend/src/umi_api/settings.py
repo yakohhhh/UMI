@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     # "last 7 days" in step with it, exactly like the web mocks' mockNow().
     pin_clock_to_dataset: bool | None = None
     mock_data_dir: Path = REPO_ROOT / "src" / "lib" / "mock" / "data"
+    # MQTT broker for session uploads (protocol/README.md §3.2), e.g. mqtt://127.0.0.1:1883.
+    # When set, the API also serves the sessions published there; unset, only HTTPS uploads.
+    mqtt_url: str | None = None
 
     @field_validator("cors_origins", mode="before")
     @classmethod
