@@ -28,7 +28,7 @@ from .clip import KeyStore, NoSessionError, Recording, VirtualClip
 from .geo import XY
 from .hazards import FlagHabits
 from .network import RouteGoal, StreetNetwork
-from .phone import Athlete, BackendError, Pairing, Phone
+from .phone import Athlete, BackendError, Pairing, Uploader
 from .places import PLACES, Place, Role
 from .rider import Vehicle
 from .sensors import DRAIN_PCT_PER_H
@@ -204,7 +204,7 @@ async def run_fleet(
     *,
     keys: KeyStore,
     out_dir: Path | None = None,
-    phone: Phone | None = None,
+    phone: Uploader | None = None,
     concurrency: int = 8,
     progress: Progress | None = None,
 ) -> FleetReport:
@@ -223,7 +223,7 @@ async def run_fleet(
         report.failed += 1
         report.errors.append(f"{planned.profile.rider_id} {planned.label}: {exc}")
 
-    async def upload(phone: Phone, pairing: Pairing, planned: PlannedRide, recording: Recording) -> None:
+    async def upload(phone: Uploader, pairing: Pairing, planned: PlannedRide, recording: Recording) -> None:
         try:
             result = await phone.sync(pairing, recording.data)
         except BackendError as exc:

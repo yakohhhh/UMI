@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 from umi_protocol import TrimResult, trim_session
@@ -81,6 +81,14 @@ class RequestRejectedError(BackendError):
 
 
 type Sleep = Callable[[float], Awaitable[None]]
+
+
+class Uploader(Protocol):
+    """What the fleet needs from a phone: `Phone` (HTTPS) or `MqttPhone` (MQTT)."""
+
+    async def pair(self, clip: ClipIdentity, athlete: Athlete) -> Pairing: ...
+
+    async def sync(self, pairing: Pairing, session: bytes) -> SyncResult: ...
 
 
 class Phone:

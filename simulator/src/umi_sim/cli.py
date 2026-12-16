@@ -14,6 +14,7 @@ from umi_protocol import Header, ProtocolError, Session, trim_session
 
 from .clip import KeyStore, NoSessionError, Recording, UnknownClipError, VirtualClip, default_keys_dir
 from .fleet import FleetReport, PlannedRide, Progress, RiderProfile, plan, run_fleet
+from .mqtt_phone import MqttPhone
 from .network import RouteError, RouteGoal
 from .phone import BackendError, Phone
 from .places import PLACES, UnknownPlaceError, resolve
@@ -231,10 +232,21 @@ def fleet(
         typer.Option("--out", help="Write the Clips' files here (default without --api: simulator/out/fleet)."),
     ] = None,
     concurrency: Annotated[int, typer.Option("--concurrency", min=1, help="Uploads in flight.")] = 8,
+    mqtt: Annotated[
+        str | None,
+        typer.Option(
+            "--mqtt", envvar="UMI_SIM_MQTT_URL", help="Upload over MQTT through this broker (mqtt://host:1883)."
+        ),
+    ] = None,
+    pace: Annotated[
+        float, typer.Option("--pace", min=0.0, help="Seconds between two MQTT uploads (to watch a demo).")
+    ] = 0.0,
     keys: KeysOption = None,
     data: DataOption = None,
 ) -> None:
     """Simulate riders x days of commutes, runs and weekend rides; write the files and/or upload them."""
+    if mqtt and not api:
+        _fail("--mqtt needs --api too: Clips are paired over HTTPS, rides are uploaded over MQTT")
     city = _city(data)
     try:
         first = date.fromisoformat(start) if start else date.today() - timedelta(days=days)
@@ -252,9 +264,19 @@ def fleet(
 
     keystore = KeyStore(keys or default_keys_dir())
     report = asyncio.run(
-        _fleet(city, rides, api=api, out_dir=out_dir, concurrency=concurrency, keys=keystore, progress=progress)
+        _fleet(
+            city,
+            rides,
+            api=api,
+            out_dir=out_dir,
+            concurrency=concurrency,
+            keys=keystore,
+            progress=progress,
+            mqtt=mqtt,
+            pace=pace,
+        )
     )
-    typer.echo(_fleet_summary(report, out_dir, api))
+    typer.echo(_fleet_summary(report, out_dir, f"{mqtt} (MQTT)" if mqtt else api))
     for error in report.errors[:5]:
         typer.echo(f"  {error}", err=True)
     if report.failed:
@@ -270,11 +292,27 @@ async def _fleet(
     concurrency: int,
     keys: KeyStore,
     progress: Progress,
+    mqtt: str | None = None,
+    pace: float = 0.0,
 ) -> FleetReport:
     if api is None:
         return await run_fleet(city, rides, keys=keys, out_dir=out_dir, progress=progress)
     async with httpx.AsyncClient(timeout=30.0, limits=httpx.Limits(max_connections=concurrency)) as client:
         phone = Phone(client, api)
+        if mqtt:
+            try:
+                async with MqttPhone(phone, mqtt, pace_s=pace) as mqtt_phone:
+                    return await run_fleet(
+                        city,
+                        rides,
+                        keys=keys,
+                        out_dir=out_dir,
+                        phone=mqtt_phone,
+                        concurrency=concurrency,
+                        progress=progress,
+                    )
+            except BackendError as exc:
+                _fail(str(exc))
         return await run_fleet(
             city, rides, keys=keys, out_dir=out_dir, phone=phone, concurrency=concurrency, progress=progress
         )

@@ -5,7 +5,7 @@ The contract between the Clip, the phone and the backend. One binary format is u
 ```
 Clip (ESP32-S3)                       Phone (companion app)                    Backend
 ───────────────                       ─────────────────────                    ───────
-sensors → detectors → session log ──BLE──▶ decode → privacy trim → re-encode ──HTTPS──▶ verify → process → aggregate
+sensors → detectors → session log ──BLE──▶ decode → privacy trim → re-encode ──MQTT──▶ verify → process → aggregate
           flags signed on the Clip         (200 m each end, drop short trips)           (flag signatures, map matching,
                                                                                          k-anonymity, scores)
 ```
@@ -171,6 +171,10 @@ The backend refuses a session without the `trimmed` flag (`422`), so an untrimme
 
 ## 3. Upload (phone → backend)
 
+The same trimmed bytes travel over MQTT (§3.2, the default from the pilot on) or HTTPS (§3.1, kept for tools and tests). Both end in the same ingest service and give the same answers.
+
+### 3.1 HTTPS
+
 ```
 POST /v1/ingest/sessions
 Authorization: Bearer <rider token>
@@ -187,6 +191,23 @@ Content-Type: application/vnd.umi.session
 | `422` | Not a valid v1 log, no `TIME_SYNC`, not trimmed, or a simulated session while `UMI_ACCEPT_SIMULATED` is off |
 
 Flags with a bad or missing signature are dropped one by one (counted in `rejected`), never the whole ride.
+
+### 3.2 MQTT
+
+MQTT is publish/subscribe over one long-lived connection: the phone keeps a session open with the broker, publishes each ride as one message and gets its receipt back on its own topic. It suits a phone on a flaky mobile network (QoS 1 redelivery, a persistent session that queues receipts while it is offline) and LTE-M fleet Clips that publish without a phone. The broker is Mosquitto locally and in CI (`infra/mosquitto/`); production uses a managed EU broker.
+
+| Topic | Direction | Payload | QoS |
+| --- | --- | --- | --- |
+| `umi/v1/clips/{deviceId}/sessions` | phone → backend | the trimmed `.umis` bytes, as in §3.1 (max 2 MiB) | 1 |
+| `umi/v1/clips/{deviceId}/receipts` | backend → phone | JSON `{ "status", "activityId", "segmentsMatched", "flags": { "accepted", "rejected" }, "events", "detail"? }` | 1 |
+| `umi/v1/live/rides` | backend → monitors | JSON summary of each new ride: scores, segment ids, event and flag positions. No rider id, no track | 0 |
+
+- `deviceId`: 16 lowercase hex digits, as in the REST API. The rider is the one the Clip is paired with.
+- MQTT 5 request/response: the publisher sets *Response Topic* (its receipts topic) and *Correlation Data*; the receipt echoes the correlation data. Content type `application/vnd.umi.session`.
+- `status` uses the codes of §3.1: `201`, `200` (duplicate, safe to republish), `403`, `413`, `422` (final: do not republish), `5xx` (republish later). A session is deleted from the Clip only after a `200`/`201` receipt.
+- The backend subscribes with the shared subscription `$share/umi-ingest/umi/v1/clips/+/sessions`, so ingest workers can be added without changing the clients.
+- Production: TLS (8883), one credential per Clip/app install, and an ACL that lets a client write only `umi/v1/clips/<its deviceId>/sessions` and read only its `receipts`. The local broker allows anonymous clients on 127.0.0.1 only.
+- Reference: `umi_protocol.mqtt` (topics, receipt codec), used by the backend and the simulator.
 
 ## 4. BLE GATT (Clip ↔ phone)
 

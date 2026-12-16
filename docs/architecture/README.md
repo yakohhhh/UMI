@@ -21,10 +21,11 @@ flowchart LR
     DB --> A[REST API /v1]
   end
   L -- BLE GATT --> T
-  P -- "HTTPS · trimmed .umis" --> I
+  P -- "MQTT · trimmed .umis" --> Q[(MQTT broker<br/>Mosquitto · managed in prod)]
+  Q --> I
   A --> W["Web (src/)<br/>rider app · City Insights"]
   A --> City[Ajuntament<br/>City API · IRIS export]
-  Sim["Simulator (simulator/)<br/>fake Clip + phone"] -. same .umis .-> I
+  Sim["Simulator (simulator/)<br/>fake Clip + phone"] -. same .umis .-> Q
 ```
 
 | Component | Path | Stack | Role |
@@ -32,8 +33,9 @@ flowchart LR
 | Protocol | `protocol/` | TOML + codegen, Python reference codec | The contract: session format, BLE GATT, upload, shared constants. |
 | Firmware | `firmware/` | C11, ESP-IDF via PlatformIO, Unity tests | Sensors → detectors → session log; flag button, chirps and LED; BLE. Runs on the host, on a bare devkit, or on the Clip board. |
 | Simulator | `simulator/` | Python | Fake hardware: virtual riders on the real Barcelona street graph produce `.umis` logs exactly like a Clip, then act as the phone (trim, upload). |
-| Backend | `backend/` | Python, FastAPI, SQLAlchemy, Postgres | Ingest, processing pipeline, aggregates, the `/v1` API the web app already calls. |
-| Web | `src/` | Next.js | Landing, rider app, City Insights. Uses local mocks, or the backend when `NEXT_PUBLIC_API_URL` is set. |
+| Broker | `infra/mosquitto/` | Mosquitto (MQTT 5) | Carries uploads from phones and fleet Clips to the backend, receipts back, and a live feed (protocol §3.2). |
+| Backend | `backend/` | Python, FastAPI, SQLAlchemy, Postgres | Ingest (MQTT bridge and REST), processing pipeline, aggregates, the `/v1` API the web app already calls. |
+| Web | `src/` | Next.js | Landing, rider app, City Insights, `/live` (MQTT monitor). Uses local mocks, or the backend when `NEXT_PUBLIC_API_URL` is set. |
 | Mobile | — | planned | BLE transfer, privacy trim, notifications. Until it exists, the simulator plays the phone. |
 
 ## One format, end to end

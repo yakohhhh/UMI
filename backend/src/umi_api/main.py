@@ -1,5 +1,7 @@
 """Application factory."""
 
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -11,6 +13,7 @@ from umi_api.api.errors import register_error_handlers
 from umi_api.clock import Clock, SystemClock
 from umi_api.db.locks import CriticalSection
 from umi_api.db.session import Database
+from umi_api.mqtt import IngestBridge, run_bridge
 from umi_api.services.street_network import StreetNetwork
 from umi_api.settings import Settings, get_settings
 
@@ -21,10 +24,17 @@ def create_app(settings: Settings | None = None, *, clock: Clock | None = None) 
     database = Database(settings.database_url)
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        bridge_task = None
+        if settings.mqtt_url:
+            bridge_task = asyncio.create_task(run_bridge(IngestBridge.for_app(app.state), settings.mqtt_url))
         try:
             yield
         finally:
+            if bridge_task is not None:
+                bridge_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await bridge_task
             await database.dispose()
 
     app = FastAPI(
